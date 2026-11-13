@@ -16,7 +16,7 @@ const getRaporDateRange = (raporKe) => {
 		case 3:
 			return {
 				start: "2026-09-09",
-				end: "2026-11-30",
+				end: "2026-12-31",
 			};
 		default:
 			return {

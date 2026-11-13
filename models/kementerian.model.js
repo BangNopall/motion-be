@@ -64,7 +64,7 @@ const kementerian = {
 			case 3:
 				tanggal = {
 					start: "2026-09-09",
-					end: "2026-11-29",
+					end: "2026-12-31",
 				};
 				break;
 			default:
