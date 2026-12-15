@@ -53,9 +53,11 @@ Sistem login menggunakan NIM dan Password melalui API eksternal BEM yang divalid
   ```json
   {
     "nim": "245150307111006",
-    "password": "your_password"
+    "password": "your_password",
+    "otp": "123456"
   }
   ```
+  `otp` opsional: kode 6 digit dari aplikasi authenticator untuk akun SSO UB ber-2FA. Kosongkan atau hilangkan untuk akun tanpa 2FA. Kalau OTP salah atau kedaluwarsa, respons error berisi `"message": "Kode OTP salah atau kedaluwarsa"`. Kalau akun memakai 2FA tetapi `otp` kosong, pesannya `"Akun ini memakai 2FA, masukkan kode OTP"`.
 - **Response Sukses**:
   ```json
   {

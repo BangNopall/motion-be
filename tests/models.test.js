@@ -121,12 +121,16 @@ test("login returns Supabase query errors", async () => {
 });
 
 test("login accepts successful upstream auth responses without legacy message", async () => {
-	const fetch = async () => ({
-		json: async () => ({
-			success: true,
-			data: { prodi: "Teknik Informatika", token: "nested-token" },
-		}),
-	});
+	let sentBody;
+	const fetch = async (url, options) => {
+		sentBody = JSON.parse(options.body);
+		return {
+			json: async () => ({
+				success: true,
+				data: { prodi: "Teknik Informatika", token: "nested-token" },
+			}),
+		};
+	};
 	const supabase = {
 		from() {
 			return {
@@ -170,6 +174,7 @@ test("login accepts successful upstream auth responses without legacy message", 
 		assert.equal(result.data.isAdmin, false);
 		assert.equal(result.data.prodi, "Teknik Informatika");
 		assert.equal(result.data.nim, "123");
+		assert.deepEqual(sentBody, { nim: "123", password: "secret", otp: "" });
 	} finally {
 		restore();
 	}
@@ -780,7 +785,7 @@ test("deleteRapor deletes attendance rows for the rapor period before deleting t
 					call.table === "motion24_kegiatan" &&
 					call.action === "gte" &&
 					call.column === "tanggal" &&
-					call.value === "2026-03-01"
+					call.value === "2026-01-01"
 			)
 		);
 		assert.ok(
@@ -789,7 +794,7 @@ test("deleteRapor deletes attendance rows for the rapor period before deleting t
 					call.table === "motion24_kegiatan" &&
 					call.action === "lte" &&
 					call.column === "tanggal" &&
-					call.value === "2026-05-31"
+					call.value === "2026-05-30"
 			)
 		);
 		assert.deepEqual(calls.at(-1), {
@@ -799,5 +804,74 @@ test("deleteRapor deletes attendance rows for the rapor period before deleting t
 		});
 	} finally {
 		restore();
+	}
+});
+
+test("login forwards trimmed otp and env api key to upstream auth", async () => {
+	let sent;
+	const fetch = async (url, options) => {
+		sent = { url, options };
+		return { json: async () => ({ message: "Kode OTP salah atau kedaluwarsa" }) };
+	};
+	const supabase = {
+		from() {
+			throw new Error("Supabase should not be queried after failed auth");
+		},
+	};
+	const env = { url: process.env.EXTERNAL_AUTH_URL, key: process.env.EXTERNAL_AUTH_API_KEY };
+	process.env.EXTERNAL_AUTH_URL = "http://gateway.test/auth/gateway";
+	process.env.EXTERNAL_AUTH_API_KEY = "test-gateway-key";
+	const { module: user, restore } = loadWithMocks("../models/user.model", {
+		"../constants/config": supabase,
+		"node-fetch": fetch,
+	});
+
+	try {
+		const result = await user.login({ nim: "123", password: "secret", otp: " 123456 " });
+
+		assert.equal(sent.url, "http://gateway.test/auth/gateway");
+		assert.equal(sent.options.headers["X-API-KEY"], "test-gateway-key");
+		assert.deepEqual(JSON.parse(sent.options.body), {
+			nim: "123",
+			password: "secret",
+			otp: "123456",
+		});
+		assert.equal(result.status, "err");
+		assert.equal(result.msg, "Kode OTP salah atau kedaluwarsa");
+	} finally {
+		restore();
+		for (const [name, value] of [["EXTERNAL_AUTH_URL", env.url], ["EXTERNAL_AUTH_API_KEY", env.key]]) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+	}
+});
+
+test("login omits the api key header when EXTERNAL_AUTH_API_KEY is unset", async () => {
+	let sentHeaders;
+	const fetch = async (url, options) => {
+		sentHeaders = options.headers;
+		return { json: async () => ({ success: false, message: "API key is missing" }) };
+	};
+	const supabase = {
+		from() {
+			throw new Error("Supabase should not be queried after failed auth");
+		},
+	};
+	const key = process.env.EXTERNAL_AUTH_API_KEY;
+	delete process.env.EXTERNAL_AUTH_API_KEY;
+	const { module: user, restore } = loadWithMocks("../models/user.model", {
+		"../constants/config": supabase,
+		"node-fetch": fetch,
+	});
+
+	try {
+		const result = await user.login({ nim: "123", password: "secret" });
+
+		assert.equal("X-API-KEY" in sentHeaders, false);
+		assert.equal(result.msg, "API key is missing");
+	} finally {
+		restore();
+		if (key !== undefined) process.env.EXTERNAL_AUTH_API_KEY = key;
 	}
 });

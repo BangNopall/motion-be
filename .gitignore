@@ -107,3 +107,9 @@ dist
 
 supabase/motion-backup.sql
 
+.claude
+
+.tests
+CLAUDE.md
+GEMINI.md
+

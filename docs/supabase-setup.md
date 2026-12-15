@@ -43,6 +43,7 @@ SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_KEY=your-supabase-service-role-or-secret-key
 JWT_SECRET=replace-with-a-long-random-secret
 EXTERNAL_AUTH_URL=https://rest-api.bemfilkomub.cloud
+EXTERNAL_AUTH_API_KEY=replace-with-gateway-api-key
 ```
 
 Karena tabel memakai RLS tanpa policy publik, backend perlu memakai secret/service role key. Kalau memakai publishable/anon key, query database akan ditolak oleh RLS.

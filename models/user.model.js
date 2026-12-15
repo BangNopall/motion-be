@@ -165,7 +165,7 @@ const user = {
 			data: responseData,
 		};
 	},
-	login: async ({ nim, password }) => {
+	login: async ({ nim, password, otp }) => {
 		try {
 			const authUrl =
 				process.env.EXTERNAL_AUTH_URL;
@@ -173,11 +173,14 @@ const user = {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"X-API-KEY": "e75576c5f5c8a6110b8363f8284bbb8b9b4b602f96ff32496f8117fe011f29df"
+					...(process.env.EXTERNAL_AUTH_API_KEY && {
+						"X-API-KEY": process.env.EXTERNAL_AUTH_API_KEY,
+					}),
 				},
 				body: JSON.stringify({
 					nim,
 					password,
+					otp: String(otp ?? "").trim(),
 				}),
 			})
 				.then((res) => res.json())
