@@ -26,6 +26,10 @@ const getRaporDateRange = (raporKe) => {
 	}
 };
 
+// Undo a just-inserted rapor (nilai and transparansi cascade) so the admin can retry.
+const removeRapor = (idRapor) =>
+	supabase.from("motion24_rapor").delete().eq("id_rapor", idRapor);
+
 const rapor = {
 	getAllRapor: async () => {
 		const { data, error } = await supabase
@@ -68,8 +72,9 @@ const rapor = {
 				});
 			const { error: errKehadiran } = await supabase
 				.from("motion24_absensi")
-				.upsert(dataKehadiran);
+				.upsert(dataKehadiran, { onConflict: "id_kegiatan,nim" });
 			if (errKehadiran) {
+				await removeRapor(id_rapor[0].id_rapor);
 				return { status: "err", msg: errKehadiran };
 			}
 		}
@@ -86,6 +91,7 @@ const rapor = {
 				.from("motion24_nilai")
 				.upsert(dataNilai);
 			if (errNilai) {
+				await removeRapor(id_rapor[0].id_rapor);
 				return { status: "err", msg: errNilai };
 			}
 		}

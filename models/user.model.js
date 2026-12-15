@@ -7,6 +7,42 @@ const {
 } = require("../constants/attendance");
 const cache = require("../helpers/cache");
 
+// Storage path of a member photo, read from its public URL so a later rename cannot change it.
+const getPhotoPath = (foto) => {
+	const marker = "/motion24_bucket/";
+	const index = String(foto || "").indexOf(marker);
+	if (index === -1) return null;
+	return decodeURIComponent(foto.slice(index + marker.length).split("?")[0]);
+};
+
+const INVALID_PROKER = { status: "err", msg: "id_proker tidak valid", code: 400 };
+
+// The admin sends proker ids as an array, a JSON array string ("[5,7]") or "5,7".
+const parseProkerIds = (value) => {
+	if (value === undefined || value === null || value === "") return [];
+
+	let list = value;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (trimmed.startsWith("[")) {
+			try {
+				list = JSON.parse(trimmed);
+			} catch (_error) {
+				return null;
+			}
+		} else {
+			list = trimmed.split(",");
+		}
+	}
+	if (!Array.isArray(list)) return null;
+
+	const ids = list
+		.filter((id) => String(id).trim() !== "")
+		.map((id) => Number(id));
+	if (ids.some((id) => !Number.isInteger(id) || id <= 0)) return null;
+	return [...new Set(ids)];
+};
+
 const user = {
 	getAllUser: async () => {
 		const cacheKey = "getAllUser";
@@ -230,11 +266,17 @@ const user = {
 			}
 			return { status: "err", msg: "not bem member" };
 		} catch (err) {
-			return { status: "err", msg: err };
+			console.error("login failed:", err);
+			return {
+				status: "err",
+				msg: "Login gagal diproses. Coba lagi nanti.",
+			};
 		}
 	},
 	addUser: async (data, file) => {
-		const { id_kementerian, nama, id_proker } = data;
+		const { id_kementerian, nama } = data;
+		const prokerIds = parseProkerIds(data.id_proker);
+		if (!prokerIds) return INVALID_PROKER;
 		delete data.id_proker;
 		data.foto = "";
 		if (file && file.size > 0) {
@@ -273,17 +315,16 @@ const user = {
 		if (error) {
 			return { status: "err", msg: error };
 		}
-		if (id_proker) {
-			const prokerData = Array.isArray(id_proker)
-				? id_proker.map(Number)
-				: id_proker.split(",").map(Number);
+		if (prokerIds.length > 0) {
 			const { error } = await supabase.from("motion24_pjProker").insert(
-				prokerData.map((id) => ({
+				prokerIds.map((id) => ({
 					nim: data.nim,
 					id_proker: id,
 				}))
 			);
 			if (error) {
+				// Undo the member insert so a failed request leaves no half-saved user.
+				await supabase.from("motion24_anggotaBEM").delete().eq("nim", data.nim);
 				return { status: "err", msg: error };
 			}
 		}
@@ -295,7 +336,9 @@ const user = {
 		return { status: "ok", msg: "success add user" };
 	},
 	updateUser: async (data, { nim }, file) => {
-		const { id_proker } = data;
+		const hasProker = data.id_proker !== undefined;
+		const prokerIds = parseProkerIds(data.id_proker);
+		if (!prokerIds) return INVALID_PROKER;
 		delete data.id_proker;
 		if (file && file.size > 0) {
 			const { data: currentUser, error: errCurrentUser } = await supabase
@@ -333,12 +376,13 @@ const user = {
 				return { status: "err", msg: errUpload };
 			}
 
-			if (currentUser.foto && oldPathname !== newPathname) {
-				const { data: dataFoto, error: errRemove } = await supabase.storage
+			const oldPhotoPath = getPhotoPath(currentUser.foto) || oldPathname;
+			if (currentUser.foto && oldPhotoPath !== newPathname) {
+				const { error: errRemove } = await supabase.storage
 					.from("motion24_bucket")
-					.remove([oldPathname]);
-				if (errRemove || !Array.isArray(dataFoto) || dataFoto.length === 0) {
-					return { status: "err", msg: errRemove || "Gagal menghapus foto lama!" };
+					.remove([oldPhotoPath]);
+				if (errRemove) {
+					return { status: "err", msg: errRemove };
 				}
 			}
 
@@ -354,35 +398,23 @@ const user = {
 		if (error) {
 			return { status: "err", msg: error };
 		}
-		if (id_proker) {
-			const { data } = await supabase
+		// A sent proker list replaces the member's proker; an empty one clears it.
+		if (hasProker) {
+			const { error: errDelete } = await supabase
 				.from("motion24_pjProker")
-				.select("*")
+				.delete()
 				.eq("nim", nim);
-			if (data.length > 0) {
-				const { error } = await supabase
-					.from("motion24_pjProker")
-					.delete()
-					.eq("nim", nim);
-				if (error) {
-					return { status: "err", msg: error };
-				}
+			if (errDelete) {
+				return { status: "err", msg: errDelete };
 			}
 
-			const prokerData = Array.isArray(id_proker)
-				? id_proker.map(Number)
-				: id_proker.split(",").map(Number);
-			const { error } = await supabase
-				.from("motion24_pjProker")
-				.upsert(
-					prokerData.map((id) => ({
-						nim,
-						id_proker: id,
-					}))
-				)
-				.eq("nim", nim);
-			if (error) {
-				return { status: "err", msg: error };
+			if (prokerIds.length > 0) {
+				const { error: errInsert } = await supabase
+					.from("motion24_pjProker")
+					.insert(prokerIds.map((id) => ({ nim, id_proker: id })));
+				if (errInsert) {
+					return { status: "err", msg: errInsert };
+				}
 			}
 		}
 		
@@ -402,14 +434,16 @@ const user = {
 			if (!data) {
 				return { status: "err", msg: "user not found" };
 			}
-			if (data.foto) {
-				const { data: dataFoto, error } = await supabase.storage
+			const photoPath = getPhotoPath(data.foto);
+			if (photoPath) {
+				// A photo already missing from storage must not block deleting the member.
+				const { error } = await supabase.storage
 					.from("motion24_bucket")
-					.remove([`${data.kementerian.singkatan}/${data.nama}`]);
-				if (error || dataFoto.length === 0) {
+					.remove([photoPath]);
+				if (error) {
 					return { status: "err", msg: "Gagal menghapus foto!" };
+				}
 			}
-		}
 		const { error } = await supabase
 			.from("motion24_anggotaBEM")
 			.delete()
