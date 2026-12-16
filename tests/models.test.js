@@ -85,7 +85,7 @@ test("login returns Supabase query errors", async () => {
 	const fetch = async () => ({
 		json: async () => ({
 			message: "successfully logged in",
-			data: { prodi: "Teknik Informatika" },
+			data: { nim: "123", prodi: "Teknik Informatika" },
 			token: "external-token",
 		}),
 	});
@@ -128,7 +128,7 @@ test("login accepts successful upstream auth responses without legacy message", 
 		return {
 			json: async () => ({
 				success: true,
-				data: { prodi: "Teknik Informatika", token: "nested-token" },
+				data: { nim: "123", prodi: "Teknik Informatika", token: "nested-token" },
 			}),
 		};
 	};
@@ -171,7 +171,7 @@ test("login accepts successful upstream auth responses without legacy message", 
 
 		assert.equal(result.status, "ok");
 		assert.equal(result.data.token, "backend-token");
-		assert.equal(result.data.externalToken, "nested-token");
+		assert.equal("externalToken" in result.data, false);
 		assert.equal(result.data.isAdmin, false);
 		assert.equal(result.data.prodi, "Teknik Informatika");
 		assert.equal(result.data.nim, "123");
@@ -185,7 +185,7 @@ test("login returns not bem member when Supabase finds no matching user", async 
 	const fetch = async () => ({
 		json: async () => ({
 			success: true,
-			data: { prodi: "Teknik Komputer" },
+			data: { nim: "245150307111006", prodi: "Teknik Komputer" },
 			token: "external-token",
 		}),
 	});
@@ -472,6 +472,9 @@ test("editRapor stores nilai rows with the route rapor id", async () => {
 					return this;
 				},
 				eq() {
+					return this;
+				},
+				not() {
 					return this;
 				},
 				then(resolve) {
@@ -1176,5 +1179,365 @@ test("deleteUser removes the photo at its stored path even after a rename", asyn
 		assert.ok(calls.some((c) => c.table === "motion24_anggotaBEM" && c.action === "delete"));
 	} finally {
 		restore();
+	}
+});
+
+// Recording Supabase fake: every chained call is logged as [method, ...args] on its query,
+// and the query resolves to responder(query) when awaited.
+const recordingSupabase = (responder = () => ({ data: [], error: null })) => {
+	const queries = [];
+	return {
+		queries,
+		from(table) {
+			const query = { table, ops: [] };
+			queries.push(query);
+			const proxy = new Proxy({}, {
+				get(_target, prop) {
+					if (prop === "then") {
+						const result = responder(query);
+						return (ok, ko) => Promise.resolve(result).then(ok, ko);
+					}
+					return (...args) => {
+						query.ops.push([prop, ...args]);
+						return proxy;
+					};
+				},
+			});
+			return proxy;
+		},
+	};
+};
+const opsOf = (query, method) => query.ops.filter((op) => op[0] === method).map((op) => op.slice(1));
+
+test("rapor periods map to the agreed date ranges for every turn", async () => {
+	const expected = [
+		[1, "2026-01-01", "2026-05-30"],
+		[2, "2026-05-31", "2026-09-08"],
+		[3, "2026-09-09", "2026-12-31"],
+		[9, "2026-01-01", "2026-12-31"],
+	];
+	for (const [turn, start, end] of expected) {
+		const supabase = recordingSupabase();
+		const { module: kementerian, restore } = loadWithMocks("../models/kementerian.model", {
+			"../constants/config": supabase,
+		});
+		try {
+			await kementerian.getKegiatanByIdKementerianRapor({ id: 1, turn });
+			const query = supabase.queries[0];
+			assert.deepEqual(opsOf(query, "gte"), [["tanggal", start]]);
+			assert.deepEqual(opsOf(query, "lte"), [["tanggal", end]]);
+		} finally {
+			restore();
+		}
+	}
+});
+
+const editPayload = {
+	rapor_ke: 2,
+	hobi: "h",
+	kesimpulan_diri: "k",
+	feedback_c_level: "f",
+	keterangan_absen: "-",
+	motivasi: "m",
+	nim: "123",
+};
+
+test("editRapor upserts attendance and deletes only stale rows of that rapor's period", async () => {
+	const supabase = recordingSupabase((q) =>
+		q.table === "motion24_kegiatan"
+			? { data: [{ id_kegiatan: 10 }, { id_kegiatan: 11 }, { id_kegiatan: 12 }], error: null }
+			: { data: null, error: null }
+	);
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		const result = await rapor.editRapor(
+			{ id: 42 },
+			{ ...editPayload, kehadiran: [{ id_kegiatan: 10, status: "hadir" }, { id_kegiatan: 12, status: "izin" }] }
+		);
+		assert.equal(result.status, "ok");
+		const absensi = supabase.queries.filter((q) => q.table === "motion24_absensi");
+		assert.equal(absensi.length, 2);
+		const [up, del] = absensi;
+		assert.deepEqual(up.ops, [
+			[
+				"upsert",
+				[
+					{ id_kegiatan: 10, nim: "123", status: "hadir" },
+					{ id_kegiatan: 12, nim: "123", status: "izin" },
+				],
+				{ onConflict: "id_kegiatan,nim" },
+			],
+		]);
+		assert.deepEqual(del.ops, [
+			["delete"],
+			["eq", "nim", "123"],
+			["in", "id_kegiatan", [11]],
+		]);
+		const kegiatan = supabase.queries.find((q) => q.table === "motion24_kegiatan");
+		assert.deepEqual(opsOf(kegiatan, "gte"), [["tanggal", "2026-05-31"]]);
+		assert.deepEqual(opsOf(kegiatan, "lte"), [["tanggal", "2026-09-08"]]);
+	} finally {
+		restore();
+	}
+});
+
+test("editRapor deletes nothing when the attendance upsert fails", async () => {
+	const supabase = recordingSupabase((q) =>
+		q.ops.some((op) => op[0] === "upsert")
+			? { data: null, error: { code: "23503", message: "fk" } }
+			: { data: [], error: null }
+	);
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		const result = await rapor.editRapor(
+			{ id: 42 },
+			{ ...editPayload, kehadiran: [{ id_kegiatan: 10, status: "hadir" }] }
+		);
+		assert.equal(result.status, "err");
+		assert.equal(
+			supabase.queries.some((q) => q.ops.some((op) => op[0] === "delete")),
+			false
+		);
+	} finally {
+		restore();
+	}
+});
+
+test("editRapor upserts nilai on (id_rapor, id_subaspek) and deletes only unposted subaspek", async () => {
+	const supabase = recordingSupabase();
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		const result = await rapor.editRapor(
+			{ id: 42 },
+			{ ...editPayload, nilai: [{ id_subaspek: 7, nilai: 90 }, { id_subaspek: 8, nilai: 80 }] }
+		);
+		assert.equal(result.status, "ok");
+		const nilai = supabase.queries.filter((q) => q.table === "motion24_nilai");
+		assert.deepEqual(nilai[0].ops, [
+			[
+				"upsert",
+				[
+					{ id_rapor: 42, id_subaspek: 7, nilai: 90 },
+					{ id_rapor: 42, id_subaspek: 8, nilai: 80 },
+				],
+				{ onConflict: "id_rapor,id_subaspek" },
+			],
+		]);
+		assert.deepEqual(nilai[1].ops, [
+			["delete"],
+			["eq", "id_rapor", 42],
+			["not", "id_subaspek", "in", "(7,8)"],
+		]);
+	} finally {
+		restore();
+	}
+});
+
+test("editRapor deletes no nilai when the nilai upsert fails", async () => {
+	const supabase = recordingSupabase((q) =>
+		q.ops.some((op) => op[0] === "upsert")
+			? { data: null, error: { code: "23503", message: "fk" } }
+			: { data: null, error: null }
+	);
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		const result = await rapor.editRapor(
+			{ id: 42 },
+			{ ...editPayload, nilai: [{ id_subaspek: 7, nilai: 90 }] }
+		);
+		assert.equal(result.status, "err");
+		assert.equal(
+			supabase.queries.some((q) => q.table === "motion24_nilai" && q.ops.some((op) => op[0] === "delete")),
+			false
+		);
+	} finally {
+		restore();
+	}
+});
+
+test("addRapor upserts nilai on (id_rapor, id_subaspek)", async () => {
+	const supabase = recordingSupabase((q) =>
+		q.table === "motion24_rapor" ? { data: [{ id_rapor: 5 }], error: null } : { data: null, error: null }
+	);
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		await rapor.addRapor({ ...editPayload, nilai: [{ id_subaspek: 7, nilai: 90 }] });
+		const nilai = supabase.queries.find((q) => q.table === "motion24_nilai");
+		assert.deepEqual(nilai.ops[0][2], { onConflict: "id_rapor,id_subaspek" });
+	} finally {
+		restore();
+	}
+});
+
+const cacheScenario = () => {
+	const supabase = recordingSupabase((q) => {
+		const has = (m) => q.ops.some((op) => op[0] === m);
+		if (q.table === "motion24_rapor" && has("insert")) return { data: [{ id_rapor: 42 }], error: null };
+		if (q.table === "motion24_rapor") return { data: { id_rapor: 42, nim: "123", rapor_ke: 1 }, error: null };
+		if (q.table === "motion24_anggotaBEM") return { data: { absensi: [] }, error: null };
+		return { data: [], error: null };
+	});
+	const user = loadWithMocks("../models/user.model", { "../constants/config": supabase });
+	const rapor = loadWithMocks("../models/rapor.model", { "../constants/config": supabase });
+	const kegiatan = loadWithMocks("../models/kegiatan.model", { "../constants/config": supabase });
+	const readsFromSupabase = async () => {
+		const before = supabase.queries.length;
+		await user.module.getRaporByTurnNim({ nim: "123", turn: 1 });
+		await user.module.getAbsensiByTurnNim({ nim: "123", turn: 1 });
+		return supabase.queries.length - before;
+	};
+	return {
+		user: user.module,
+		rapor: rapor.module,
+		kegiatan: kegiatan.module,
+		readsFromSupabase,
+		restore: () => {
+			kegiatan.restore();
+			rapor.restore();
+			user.restore();
+		},
+	};
+};
+
+const raporWrites = {
+	addRapor: (m) => m.rapor.addRapor({ ...editPayload }),
+	editRapor: (m) => m.rapor.editRapor({ id: 42 }, { ...editPayload }),
+	deleteRapor: (m) => m.rapor.deleteRapor({ id: 42 }),
+};
+for (const [name, write] of Object.entries(raporWrites)) {
+	test(`${name} clears the cached rapor and absensi of that member`, async () => {
+		const m = cacheScenario();
+		try {
+			require("../helpers/cache").clearPrefix("");
+			assert.equal(await m.readsFromSupabase(), 2);
+			assert.equal(await m.readsFromSupabase(), 0, "second read must be served from cache");
+			const result = await write(m);
+			assert.equal(result.status, "ok");
+			assert.equal(await m.readsFromSupabase(), 2, "read after write must hit Supabase again");
+		} finally {
+			m.restore();
+		}
+	});
+}
+
+const kegiatanWrites = {
+	addKegiatan: (m) => m.kegiatan.addKegiatan({ kegiatan: "x" }),
+	updateKegiatan: (m) => m.kegiatan.updateKegiatan(5, { kegiatan: "y" }),
+	deleteKegiatan: (m) => m.kegiatan.deleteKegiatan(5),
+};
+for (const [name, write] of Object.entries(kegiatanWrites)) {
+	test(`${name} clears every cached absensi`, async () => {
+		const m = cacheScenario();
+		try {
+			require("../helpers/cache").clearPrefix("");
+			await m.readsFromSupabase();
+			assert.equal(await m.readsFromSupabase(), 0);
+			assert.equal((await write(m)).status, "ok");
+			assert.equal(await m.readsFromSupabase(), 1, "only the absensi read must go back to Supabase");
+		} finally {
+			m.restore();
+		}
+	});
+}
+
+const loginWithGatewayData = async (gatewayBody, input) => {
+	const lookups = [];
+	const supabase = recordingSupabase(() => ({
+		data: { nim: "123", nama: "N", kementerian: { id_kementerian: 5 }, motion24_admin: null },
+		error: null,
+	}));
+	const { module: user, restore } = loadWithMocks("../models/user.model", {
+		"../constants/config": supabase,
+		"../constants/jwt": { generateToken: () => "backend-token" },
+		"node-fetch": async () => ({ json: async () => gatewayBody }),
+	});
+	try {
+		const result = await user.login(input);
+		for (const q of supabase.queries) lookups.push(opsOf(q, "eq"));
+		return { result, lookups };
+	} finally {
+		restore();
+	}
+};
+
+test("login rejects a gateway nim that differs from the submitted nim, without a member lookup", async () => {
+	const { result, lookups } = await loginWithGatewayData(
+		{ success: true, data: { nim: "999" } },
+		{ nim: "123", password: "p" }
+	);
+	assert.equal(result.status, "err");
+	assert.equal(result.code, 401);
+	assert.deepEqual(lookups, []);
+});
+
+test("login rejects a gateway success that carries no nim", async () => {
+	const { result } = await loginWithGatewayData({ success: true, data: {} }, { nim: "123", password: "p" });
+	assert.equal(result.status, "err");
+	assert.equal(result.code, 401);
+});
+
+test("login looks the member up by the gateway nim and accepts a padded submitted nim", async () => {
+	const { result, lookups } = await loginWithGatewayData(
+		{ success: true, data: { nim: "123" }, token: "gateway-token" },
+		{ nim: " 123 ", password: "p" }
+	);
+	assert.equal(result.status, "ok");
+	assert.deepEqual(lookups, [[["nim", "123"]]]);
+	assert.equal("externalToken" in result.data, false);
+});
+
+test("editRapor treats string kegiatan ids from the body as the same ids Supabase returns", async () => {
+	const supabase = recordingSupabase((q) =>
+		q.table === "motion24_kegiatan"
+			? { data: [{ id_kegiatan: 5 }, { id_kegiatan: 6 }], error: null }
+			: { data: null, error: null }
+	);
+	const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+		"../constants/config": supabase,
+	});
+	try {
+		const result = await rapor.editRapor(
+			{ id: 42 },
+			{ ...editPayload, kehadiran: [{ id_kegiatan: "5", status: "hadir" }] }
+		);
+		assert.equal(result.status, "ok");
+		const absensi = supabase.queries.filter((q) => q.table === "motion24_absensi");
+		assert.equal(absensi[0].ops[0][1][0].id_kegiatan, 5);
+		assert.deepEqual(opsOf(absensi[1], "in"), [["id_kegiatan", [6]]]);
+	} finally {
+		restore();
+	}
+});
+
+test("editRapor rejects non-integer ids with 400 before any write", async () => {
+	const bad = [
+		{ kehadiran: [{ id_kegiatan: "5);x", status: "hadir" }] },
+		{ kehadiran: [{ id_kegiatan: 1.5, status: "hadir" }] },
+		{ nilai: [{ id_subaspek: "7,8", nilai: 1 }] },
+		{ nilai: [{ id_subaspek: null, nilai: 1 }] },
+	];
+	for (const extra of bad) {
+		const supabase = recordingSupabase();
+		const { module: rapor, restore } = loadWithMocks("../models/rapor.model", {
+			"../constants/config": supabase,
+		});
+		try {
+			const result = await rapor.editRapor({ id: 42 }, { ...editPayload, ...extra });
+			assert.equal(result.status, "err");
+			assert.equal(result.code, 400);
+			assert.equal(supabase.queries.length, 0);
+		} finally {
+			restore();
+		}
 	}
 });

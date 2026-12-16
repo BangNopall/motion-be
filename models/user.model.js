@@ -6,6 +6,11 @@ const {
 	normalizeAttendanceStatus,
 } = require("../constants/attendance");
 const cache = require("../helpers/cache");
+const pick = require("../helpers/pick");
+
+const CREATE_FIELDS = ["nim", "nama", "id_jabatan", "id_kementerian"];
+const UPDATE_FIELDS = ["nama", "id_jabatan", "id_kementerian"];
+const { getRaporDateRange } = require("../constants/periods");
 
 // Storage path of a member photo, read from its public URL so a later rename cannot change it.
 const getPhotoPath = (foto) => {
@@ -76,6 +81,17 @@ const user = {
 		}
 		return { status: "ok", data };
 	},
+	getIdJabatan: async (nim) => {
+		const { data, error } = await supabase
+			.from("motion24_anggotaBEM")
+			.select("id_jabatan")
+			.eq("nim", nim)
+			.single();
+		if (error) {
+			return { status: "err", msg: error };
+		}
+		return { status: "ok", data: data.id_jabatan };
+	},
 	getUserByKementerianJabatan: async ({ id_kementerian, id_jabatan }) => {
 		const { data, error } = await supabase
 			.from("motion24_anggotaBEM")
@@ -131,33 +147,7 @@ const user = {
 		const cachedData = cache.get(cacheKey);
 		if (cachedData) return { status: "ok", data: cachedData };
 
-		//get count of kegiatan where tanggal between start and end
-		let tanggal = null;
-		switch (Number(turn)) {
-			case 1:
-				tanggal = {
-					start: "2026-01-01",
-					end: "2026-05-30",
-				};
-				break;
-			case 2:
-				tanggal = {
-					start: "2026-05-31",
-					end: "2026-09-08",
-				};
-				break;
-			case 3:
-				tanggal = {
-					start: "2026-09-09",
-					end: "2026-12-31",
-				};
-				break;
-			default:
-				tanggal = {
-					start: "2026-01-01",
-					end: "2026-12-31",
-				};
-		}
+		const tanggal = getRaporDateRange(turn);
 		const { data, error } = await supabase
 			.from("motion24_anggotaBEM")
 			.select(
@@ -201,46 +191,59 @@ const user = {
 			data: responseData,
 		};
 	},
-	login: async ({ nim, password, otp }) => {
+	login: async ({ nim: submittedNim, password, otp }) => {
+		const nim = String(submittedNim ?? "").trim();
 		try {
 			const authUrl =
 				process.env.EXTERNAL_AUTH_URL;
-			const login = await fetch(authUrl, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					...(process.env.EXTERNAL_AUTH_API_KEY && {
-						"X-API-KEY": process.env.EXTERNAL_AUTH_API_KEY,
+			let login;
+			try {
+				login = await fetch(authUrl, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						...(process.env.EXTERNAL_AUTH_API_KEY && {
+							"X-API-KEY": process.env.EXTERNAL_AUTH_API_KEY,
+						}),
+					},
+					body: JSON.stringify({
+						nim,
+						password,
+						otp: String(otp ?? "").trim(),
 					}),
-				},
-				body: JSON.stringify({
-					nim,
-					password,
-					otp: String(otp ?? "").trim(),
-				}),
-			})
-				.then((res) => res.json())
-				.catch((err) => {
-					throw err;
-				});
+				}).then((res) => res.json());
+			} catch (err) {
+				console.error("login gateway failed:", err);
+				return {
+					status: "err",
+					msg: "Login gagal diproses. Coba lagi nanti.",
+					code: 502,
+				};
+			}
 			const isAuthenticated =
 				login.success === true || login.message === "successfully logged in";
 			if (!isAuthenticated) {
 				return {
 					status: "err",
 					msg: login.message || login.error || login.msg || "login failed",
+					code: 401,
 				};
+			}
+			// Only trust the identity the gateway authenticated, and it must be the one submitted.
+			const gatewayNim = String(login.data?.nim ?? "").trim();
+			if (!gatewayNim || gatewayNim !== nim) {
+				return { status: "err", msg: "login failed", code: 401 };
 			}
 			const { data, error } = await supabase
 				.from("motion24_anggotaBEM")
 				.select(
 					"nim,nama, proker:motion24_proker(id_proker, proker), jabatan:motion24_jabatan(jabatan, id_jabatan), kementerian:motion24_kementerian(kementerian,singkatan, id_kementerian), motion24_admin(nim)"
 				)
-				.eq("nim", nim)
+				.eq("nim", gatewayNim)
 				.single();
 
 			if (error?.code === "PGRST116") {
-				return { status: "err", msg: "not bem member" };
+				return { status: "err", msg: "not bem member", code: 403 };
 			}
 
 			if (error) {
@@ -250,7 +253,6 @@ const user = {
 			if (data) {
 				const isAdmin =
 					Boolean(data.motion24_admin) || data.kementerian?.id_kementerian === 2;
-				const externalToken = login.token || login.data?.token;
 				const token = generateToken({ nim: data.nim, isAdmin });
 
 				return {
@@ -258,13 +260,12 @@ const user = {
 					data: {
 						prodi: login.data?.prodi,
 						token,
-						externalToken,
 						isAdmin,
 						...data,
 					},
 				};
 			}
-			return { status: "err", msg: "not bem member" };
+			return { status: "err", msg: "not bem member", code: 403 };
 		} catch (err) {
 			console.error("login failed:", err);
 			return {
@@ -273,11 +274,11 @@ const user = {
 			};
 		}
 	},
-	addUser: async (data, file) => {
+	addUser: async (body, file) => {
+		const data = pick(body, CREATE_FIELDS);
 		const { id_kementerian, nama } = data;
-		const prokerIds = parseProkerIds(data.id_proker);
+		const prokerIds = parseProkerIds(body.id_proker);
 		if (!prokerIds) return INVALID_PROKER;
-		delete data.id_proker;
 		data.foto = "";
 		if (file && file.size > 0) {
 			// Get kementerian
@@ -335,11 +336,11 @@ const user = {
 		
 		return { status: "ok", msg: "success add user" };
 	},
-	updateUser: async (data, { nim }, file) => {
-		const hasProker = data.id_proker !== undefined;
-		const prokerIds = parseProkerIds(data.id_proker);
+	updateUser: async (body, { nim }, file) => {
+		const data = pick(body, UPDATE_FIELDS);
+		const hasProker = body.id_proker !== undefined;
+		const prokerIds = parseProkerIds(body.id_proker);
 		if (!prokerIds) return INVALID_PROKER;
-		delete data.id_proker;
 		if (file && file.size > 0) {
 			const { data: currentUser, error: errCurrentUser } = await supabase
 				.from("motion24_anggotaBEM")
@@ -347,7 +348,9 @@ const user = {
 				.eq("nim", nim)
 				.single();
 			if (errCurrentUser || !currentUser) {
-				return { status: "err", msg: errCurrentUser || "user not found" };
+				return errCurrentUser
+					? { status: "err", msg: errCurrentUser }
+					: { status: "err", msg: "user not found", code: 404 };
 			}
 
 			let singkatan = currentUser.kementerian.singkatan;
@@ -432,7 +435,7 @@ const user = {
 				.eq("nim", nim)
 				.single();
 			if (!data) {
-				return { status: "err", msg: "user not found" };
+				return { status: "err", msg: "user not found", code: 404 };
 			}
 			const photoPath = getPhotoPath(data.foto);
 			if (photoPath) {

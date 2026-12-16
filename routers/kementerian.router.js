@@ -1,11 +1,12 @@
 const express = require("express");
 const router = express.Router();
 const controller = require("../controllers/kementerian.controller");
+const { authenticate } = require("../middleware/auth.middleware");
 
-router.get("/", controller.getAllKementerian);
-router.get("/:id", controller.getKementerianById);
-router.get("/:id/kegiatan", controller.getKegiatanByIdKementerian);
-router.get("/:id/kegiatan/rapor/:turn", controller.getKegiatanByIdKementerianRapor);
-router.get("/:id/proker", controller.getProkerByIdKementerian);
+router.get("/", authenticate, controller.getAllKementerian);
+router.get("/:id", authenticate, controller.getKementerianById);
+router.get("/:id/kegiatan", authenticate, controller.getKegiatanByIdKementerian);
+router.get("/:id/kegiatan/rapor/:turn", authenticate, controller.getKegiatanByIdKementerianRapor);
+router.get("/:id/proker", authenticate, controller.getProkerByIdKementerian);
 
 module.exports = router;

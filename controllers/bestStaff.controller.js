@@ -1,15 +1,24 @@
 const model = require("../models/bestStaff.model");
 const { success, error } = require("../constants/result");
+const { BEST_STAFF_RELEASE_AT, isReleased } = require("../constants/periods");
+
+const isAdmin = (req) => req.user?.isAdmin === true;
 
 const bestStaff = {
-	getAllBestStaff: async (_req, res) => {
+	getAllBestStaff: async (req, res) => {
 		model
 			.getAllBestStaff()
 			.then((result) => {
 				if (result.status == "ok") {
-					success(res, result.data);
+					// The model cache is shared across users, so filter per request.
+					success(
+						res,
+						isAdmin(req)
+							? result.data
+							: result.data.filter((row) => isReleased(BEST_STAFF_RELEASE_AT[row.phase]))
+					);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -17,13 +26,16 @@ const bestStaff = {
 			});
 	},
 	getBestStaffByPhase: async (req, res) => {
+		if (!isAdmin(req) && !isReleased(BEST_STAFF_RELEASE_AT[req.params.phase])) {
+			return error(res, "Best Staff fase ini belum dirilis.", 403);
+		}
 		model
 			.getBestStaffByPhase(req.params)
 			.then((result) => {
 				if (result.status == "ok") {
 					success(res, result.data);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -37,7 +49,7 @@ const bestStaff = {
 				if (result.status == "ok") {
 					success(res, result.msg);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -51,7 +63,7 @@ const bestStaff = {
 				if (result.status == "ok") {
 					success(res, result.msg);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -65,7 +77,7 @@ const bestStaff = {
 				if (result.status == "ok") {
 					success(res, result.msg);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {

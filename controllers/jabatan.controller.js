@@ -9,7 +9,7 @@ const jabatan = {
 				if (result.status == "ok") {
 					success(res, result.data);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -23,7 +23,7 @@ const jabatan = {
 				if (result.status == "ok") {
 					success(res, result.data);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -37,7 +37,7 @@ const jabatan = {
 				if (result.status == "ok") {
 					success(res, result.data);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {
@@ -51,7 +51,7 @@ const jabatan = {
 				if (result.status == "ok") {
 					success(res, result.data);
 				} else {
-					error(res, result.msg);
+					error(res, result.msg, result.code);
 				}
 			})
 			.catch((err) => {

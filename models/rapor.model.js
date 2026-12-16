@@ -1,34 +1,25 @@
 const supabase = require("../constants/config");
 const { normalizeAttendanceStatus } = require("../constants/attendance");
+const { getRaporDateRange } = require("../constants/periods");
+const cache = require("../helpers/cache");
 
-const getRaporDateRange = (raporKe) => {
-	switch (Number(raporKe)) {
-		case 1:
-			return {
-				start: "2026-01-01",
-				end: "2026-05-30",
-			};
-		case 2:
-			return {
-				start: "2026-05-31",
-				end: "2026-09-08",
-			};
-		case 3:
-			return {
-				start: "2026-09-09",
-				end: "2026-12-31",
-			};
-		default:
-			return {
-				start: "2026-01-01",
-				end: "2026-12-31",
-			};
-	}
+const clearMemberCache = (nim) => {
+	cache.clearPrefix(`rapor_${nim}_`);
+	cache.clearPrefix(`absensi_${nim}_`);
 };
 
 // Undo a just-inserted rapor (nilai and transparansi cascade) so the admin can retry.
 const removeRapor = (idRapor) =>
 	supabase.from("motion24_rapor").delete().eq("id_rapor", idRapor);
+
+// Integer id from a request body (number or numeric string), else null.
+const toId = (value) =>
+	(typeof value === "number" || (typeof value === "string" && value.trim() !== "")) &&
+	Number.isInteger(Number(value))
+		? Number(value)
+		: null;
+
+const INVALID_ID = { status: "err", msg: "id_kegiatan / id_subaspek harus berupa bilangan bulat", code: 400 };
 
 const rapor = {
 	getAllRapor: async () => {
@@ -45,7 +36,6 @@ const rapor = {
 	},
 	addRapor: async (data) => {
 		const { kehadiran, nilai } = data;
-		console.log(data)
 		const { data: id_rapor, error: errRapor } = await supabase
 			.from("motion24_rapor")
 			.insert({
@@ -89,17 +79,21 @@ const rapor = {
 			});
 			const { error: errNilai } = await supabase
 				.from("motion24_nilai")
-				.upsert(dataNilai);
+				.upsert(dataNilai, { onConflict: "id_rapor,id_subaspek" });
 			if (errNilai) {
 				await removeRapor(id_rapor[0].id_rapor);
 				return { status: "err", msg: errNilai };
 			}
 		}
 		
+		clearMemberCache(data.nim);
 		return { status: "ok", msg: "success add rapor" };
 	},
 	editRapor: async ({ id }, data) => {
 		const { kehadiran, nilai } = data;
+		const kegiatanIds = kehadiran?.map((item) => toId(item.id_kegiatan));
+		const subaspekIds = nilai?.map((item) => toId(item.id_subaspek));
+		if ([kegiatanIds, subaspekIds].some((ids) => ids?.includes(null))) return INVALID_ID;
 		const { error: errRapor } = await supabase
 			.from("motion24_rapor")
 			.update({
@@ -113,61 +107,77 @@ const rapor = {
 			})
 			.eq("id_rapor", id);
 		if (errRapor) {
-			console.log("errRapor", errRapor);
 			return { status: "err", msg: errRapor };
 		}
+		// Upsert first, then delete only stale rows, so a failed write never loses saved data.
 		if (kehadiran) {
-			const { error: errDeleteKehadiran } = await supabase
-				.from("motion24_absensi")
-				.delete()
-				.eq("nim", data.nim);
-			if (errDeleteKehadiran) {
-				console.log("errDeleteKehadiran", errDeleteKehadiran);
-				return { status: "err", msg: errDeleteKehadiran };
+			const dataKehadiran = kehadiran.map((item, index) => ({
+				id_kegiatan: kegiatanIds[index],
+				nim: data.nim,
+				status: normalizeAttendanceStatus(item.status),
+			}));
+			if (dataKehadiran.length > 0) {
+				const { error: errKehadiran } = await supabase
+					.from("motion24_absensi")
+					.upsert(dataKehadiran, { onConflict: "id_kegiatan,nim" });
+				if (errKehadiran) {
+					return { status: "err", msg: errKehadiran };
+				}
 			}
-			//insert new data
 
-				let dataKehadiran = [];
-				kehadiran.forEach((item) => {
-					dataKehadiran.push({
-						id_kegiatan: item.id_kegiatan,
-						nim: data.nim,
-						status: normalizeAttendanceStatus(item.status),
-					});
-				});
-			const { error: errKehadiran } = await supabase
-				.from("motion24_absensi")
-				.upsert(dataKehadiran);
-			if (errKehadiran) {
-				console.log("errKehadiran", errKehadiran);
-				return { status: "err", msg: errKehadiran };
+			const tanggal = getRaporDateRange(data.rapor_ke);
+			const { data: kegiatanData, error: errKegiatan } = await supabase
+				.from("motion24_kegiatan")
+				.select("id_kegiatan")
+				.gte("tanggal", tanggal.start)
+				.lte("tanggal", tanggal.end);
+			if (errKegiatan) {
+				return { status: "err", msg: errKegiatan };
+			}
+			const posted = new Set(dataKehadiran.map((item) => item.id_kegiatan));
+			const stale = (Array.isArray(kegiatanData) ? kegiatanData : [])
+				.map((item) => item.id_kegiatan)
+				.filter((idKegiatan) => idKegiatan && !posted.has(idKegiatan));
+			if (stale.length > 0) {
+				const { error: errDeleteKehadiran } = await supabase
+					.from("motion24_absensi")
+					.delete()
+					.eq("nim", data.nim)
+					.in("id_kegiatan", stale);
+				if (errDeleteKehadiran) {
+					return { status: "err", msg: errDeleteKehadiran };
+				}
 			}
 		}
 		if (nilai) {
-			const { error: errDeleteNilai } = await supabase
-				.from("motion24_nilai")
-				.delete()
-				.eq("id_rapor", id);
+			const dataNilai = nilai.map((item, index) => ({
+				id_rapor: id,
+				id_subaspek: subaspekIds[index],
+				nilai: item.nilai,
+			}));
+			if (dataNilai.length > 0) {
+				const { error: errNilai } = await supabase
+					.from("motion24_nilai")
+					.upsert(dataNilai, { onConflict: "id_rapor,id_subaspek" });
+				if (errNilai) {
+					return { status: "err", msg: errNilai };
+				}
+			}
+
+			let staleNilai = supabase.from("motion24_nilai").delete().eq("id_rapor", id);
+			if (dataNilai.length > 0) {
+				staleNilai = staleNilai.not(
+					"id_subaspek",
+					"in",
+					`(${dataNilai.map((item) => item.id_subaspek).join(",")})`
+				);
+			}
+			const { error: errDeleteNilai } = await staleNilai;
 			if (errDeleteNilai) {
-				console.log("errDeleteNilai", errDeleteNilai);
 				return { status: "err", msg: errDeleteNilai };
 			}
-			let dataNilai = [];
-			nilai.forEach((item) => {
-				dataNilai.push({
-					id_rapor: id,
-					id_subaspek: item.id_subaspek,
-					nilai: item.nilai,
-				});
-			});
-			const { error: errNilai } = await supabase
-				.from("motion24_nilai")
-				.upsert(dataNilai);
-			if (errNilai) {
-				console.log("errNilai", errNilai);
-				return { status: "err", msg: errNilai };
-			}
 		}
+		clearMemberCache(data.nim);
 		return { status: "ok", msg: "success edit rapor" };
 	},
 	deleteRapor: async ({ id }) => {
@@ -211,6 +221,7 @@ const rapor = {
 		if (error) {
 			return { status: "err", msg: error };
 		}
+		clearMemberCache(raporData.nim);
 		return { status: "ok", msg: "success delete rapor" };
 	},
 };

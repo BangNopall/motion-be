@@ -1,4 +1,7 @@
 const supabase = require("../constants/config");
+const pick = require("../helpers/pick");
+
+const FIELDS = ["aspek", "indikator", "id_jabatan"];
 
 const aspek = {
 	getAllAspek: async () => {
@@ -30,7 +33,7 @@ const aspek = {
 	getAspekByCol: async ({ column, value }) => {
 		const allowedColumns = ["id_aspek", "aspek", "id_jabatan"];
 		if (!allowedColumns.includes(column)) {
-			return { status: "err", msg: "invalid column" };
+			return { status: "err", msg: "invalid column", code: 400 };
 		}
 
 		const query = supabase
@@ -51,7 +54,7 @@ const aspek = {
 		return { status: "ok", data };
 	},
 	addAspek: async (data) => {
-		const { error } = await supabase.from("motion24_aspek").insert(data);
+		const { error } = await supabase.from("motion24_aspek").insert(pick(data, FIELDS));
 		if (error) {
 			return { status: "err", msg: error };
 		}
@@ -60,7 +63,7 @@ const aspek = {
 	updateAspek: async (data, { id }) => {
 		const { error } = await supabase
 			.from("motion24_aspek")
-			.update(data)
+			.update(pick(data, FIELDS))
 			.eq("id_aspek", id);
 		if (error) {
 			return { status: "err", msg: error };

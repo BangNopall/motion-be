@@ -1,11 +1,11 @@
 const express = require("express");
 const router = express.Router();
 const controller = require("../controllers/aspek.controller");
-const { requireAdmin } = require("../middleware/auth.middleware");
+const { authenticate, requireAdmin } = require("../middleware/auth.middleware");
 
-router.get("/", controller.getAllAspek);
-router.get("/:id", controller.getAspekById);
-router.get("/:column/:value", controller.getAspekByCol);
+router.get("/", authenticate, controller.getAllAspek);
+router.get("/:id", authenticate, controller.getAspekById);
+router.get("/:column/:value", authenticate, controller.getAspekByCol);
 router.post("/", requireAdmin, controller.addAspek);
 router.put("/:id", requireAdmin, controller.updateAspek);
 router.delete("/:id", requireAdmin, controller.deleteAspek);

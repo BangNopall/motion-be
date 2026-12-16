@@ -1,5 +1,8 @@
 const supabase = require("../constants/config");
 const cache = require("../helpers/cache");
+const pick = require("../helpers/pick");
+
+const FIELDS = ["phase", "nim", "id_kementerian"];
 
 const bestStaff = {
 	getAllBestStaff: async () => {
@@ -42,7 +45,7 @@ const bestStaff = {
 	addBestStaff: async (data) => {
 		const { error } = await supabase
 			.from("motion24_bestStaff")
-			.insert(data);
+			.insert(pick(data, FIELDS));
 		if (error) {
 			return { status: "err", msg: error };
 		}
@@ -53,7 +56,7 @@ const bestStaff = {
 	updateBestStaff: async (data, { id }) => {
 		const { error } = await supabase
 			.from("motion24_bestStaff")
-			.update(data)
+			.update(pick(data, FIELDS))
 			.eq("id", id);
 		if (error) {
 			return { status: "err", msg: error };

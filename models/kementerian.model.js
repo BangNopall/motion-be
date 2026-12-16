@@ -1,4 +1,5 @@
 const supabase = require("../constants/config");
+const { getRaporDateRange } = require("../constants/periods");
 
 const kementerian = {
 	getAllKementerian: async () => {
@@ -46,33 +47,7 @@ const kementerian = {
 		return { status: "ok", data };
 	},
 	getKegiatanByIdKementerianRapor: async ({ id, turn }) => {
-		//get count of kegiatan where tanggal between start and end
-		let tanggal = null;
-		switch (Number(turn)) {
-			case 1:
-				tanggal = {
-					start: "2026-01-01",
-					end: "2026-05-30",
-				};
-				break;
-			case 2:
-				tanggal = {
-					start: "2026-05-31",
-					end: "2026-09-08",
-				};
-				break;
-			case 3:
-				tanggal = {
-					start: "2026-09-09",
-					end: "2026-12-31",
-				};
-				break;
-			default:
-				tanggal = {
-					start: "2026-01-01",
-					end: "2026-12-31",
-				};
-		}
+		const tanggal = getRaporDateRange(turn);
 		const { data, error } = await supabase
 			.from("motion24_kegiatan")
 			.select("id_kegiatan, kegiatan")
