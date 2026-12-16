@@ -252,7 +252,7 @@ const user = {
 
 			if (data) {
 				const isAdmin =
-					Boolean(data.motion24_admin) || data.kementerian?.id_kementerian === 2;
+					Boolean(data.motion24_admin) || data.kementerian?.id_kementerian === 10;
 				const token = generateToken({ nim: data.nim, isAdmin });
 
 				return {
@@ -473,7 +473,7 @@ const user = {
 
 		const user = data[0];
 
-		if (user.motion24_admin || user.id_kementerian === 2) {
+		if (user.motion24_admin || user.id_kementerian === 10) {
 			return { status: "ok", data: { isAdmin: true } };
 		}
 
