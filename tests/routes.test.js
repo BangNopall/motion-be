@@ -70,7 +70,7 @@ const respond = (q) => {
 		if (has("single")) {
 			return { data: { nim: "111", nama: "N", id_jabatan: 1, foto: "", absensi: [], kementerian: { id_kementerian: 5, singkatan: "X" }, motion24_admin: null }, error: null };
 		}
-		return { data: [{ id_kementerian: 2, motion24_admin: null }], error: null };
+		return { data: [{ id_kementerian: 10, motion24_admin: null }], error: null };
 	}
 	if (has("single")) return { data: {}, error: null };
 	return { data: [], error: null };
@@ -111,4 +111,15 @@ test("role x route matrix", async (t) => {
 	await t.test("unknown paths are 404", async () => {
 		assert.equal((await server.call("GET", "/nope", { bearer: tokens.admin })).status, 404);
 	});
+});
+
+// SEC-015: only IRE (kementerian 10) is admin by ministry; Talent Growth (2) is not.
+test("is_admin: IRE (kementerian 10) is admin, Talent Growth (2) is not", async (t) => {
+	const server = await h.start();
+	t.after(() => server.close());
+	for (const [idKementerian, expected] of [[10, 200], [2, 403]]) {
+		h.state.responder = () => ({ data: [{ id_kementerian: idKementerian, motion24_admin: null }], error: null });
+		const res = await server.call("GET", "/is_admin/111", { bearer: tokens.member });
+		assert.equal(res.status, expected, `kementerian ${idKementerian}`);
+	}
 });
