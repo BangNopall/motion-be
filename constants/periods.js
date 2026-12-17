@@ -3,6 +3,8 @@ const RAPOR_RANGES = {
 	1: { start: "2026-01-01", end: "2026-05-30" },
 	2: { start: "2026-05-31", end: "2026-09-08" },
 	3: { start: "2026-09-09", end: "2026-12-31" },
+	// Junior Staff farewell rapor: mentoring from 18 Oct up to farewell day.
+	4: { start: "2026-10-18", end: "2026-12-17" },
 };
 const WHOLE_YEAR = { start: "2026-01-01", end: "2026-12-31" };
 

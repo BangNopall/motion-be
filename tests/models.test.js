@@ -1214,6 +1214,7 @@ test("rapor periods map to the agreed date ranges for every turn", async () => {
 		[1, "2026-01-01", "2026-05-30"],
 		[2, "2026-05-31", "2026-09-08"],
 		[3, "2026-09-09", "2026-12-31"],
+		[4, "2026-10-18", "2026-12-17"],
 		[9, "2026-01-01", "2026-12-31"],
 	];
 	for (const [turn, start, end] of expected) {
