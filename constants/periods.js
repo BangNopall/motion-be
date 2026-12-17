@@ -12,9 +12,9 @@ const getRaporDateRange = (turn) => ({ ...(RAPOR_RANGES[Number(turn)] || WHOLE_Y
 
 const BEST_STAFF_RELEASE_AT = {
 	3: "2026-11-23T19:30:00+07:00",
-	4: "2026-12-17T19:30:00+07:00",
+	4: "2026-12-17T18:45:00+07:00",
 };
-const FAREWELL_RELEASE_AT = "2026-12-17T19:30:00+07:00";
+const FAREWELL_RELEASE_AT = "2026-12-17T18:45:00+07:00";
 const RAPOR_TURN_3_RELEASE_AT = "2026-11-23T19:30:00+07:00";
 
 // Junior Staff is jabatan 10 (supabase/migrations/20261216000000_junior_staff.sql).

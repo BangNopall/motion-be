@@ -19,8 +19,8 @@ const respondWith = ({ jabatan = 1 } = {}) => (q) => {
 
 const BEFORE_PHASE_3 = "2026-11-23T11:59:00Z"; // 18:59 WIB
 const AFTER_PHASE_3 = "2026-11-23T12:31:00Z"; // 19:31 WIB
-const BEFORE_PHASE_4 = "2026-12-17T12:29:00Z";
-const AFTER_PHASE_4 = "2026-12-17T12:31:00Z";
+const BEFORE_PHASE_4 = "2026-12-17T11:44:00Z";
+const AFTER_PHASE_4 = "2026-12-17T11:46:00Z";
 
 test("release gates", async (t) => {
 	const server = await h.start();
@@ -82,7 +82,7 @@ test("release gates", async (t) => {
 		assert.equal((await server.call("GET", "/users/111/rapor/2", { bearer: member })).status, 200);
 	});
 
-	await t.test("junior staff (jabatan 10) farewell rapor is gated until 2026-12-17 19:30 WIB, any turn", async () => {
+	await t.test("junior staff (jabatan 10) farewell rapor is gated until 2026-12-17 18:45 WIB, any turn", async () => {
 		h.state.responder = respondWith({ jabatan: 10 });
 		h.clock.set(BEFORE_PHASE_4);
 		assert.equal((await server.call("GET", "/users/111/rapor/1", { bearer: member })).status, 403);
